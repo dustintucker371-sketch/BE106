@@ -1,1 +1,9 @@
 .refact/
+.env
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+instance/*.db
+dev*.db
+test*.db

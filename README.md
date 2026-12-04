@@ -1,1 +1,1 @@
-# BE106
+# BE106 — Products API
