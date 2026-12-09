@@ -1,17 +1,20 @@
 import os
-from dotenv import load_dotenv
-
-load_dotenv()
 
 
 class BaseConfig:
+    SQLALCHEMY_DATABASE_URI = os.environ.get(
+        "DATABASE_URL", "sqlite:////workspaces/BE106/instance/dev.db"
+    )
     SQLALCHEMY_TRACK_MODIFICATIONS = False
-    JWT_SECRET = os.environ.get("JWT_SECRET")
+    JWT_SECRET_KEY = os.environ.get("JWT_SECRET_KEY", "dev-jwt-secret-change-me")
+    # Lifetime of issued access tokens in seconds (3600 seconds = 1 hour)
+    JWT_ACCESS_TOKEN_EXPIRES_SECONDS = int(
+        os.environ.get("JWT_ACCESS_TOKEN_EXPIRES_SECONDS", "3600")
+    )
 
 
 class DevelopmentConfig(BaseConfig):
     DEBUG = True
-    SQLALCHEMY_DATABASE_URI = os.environ.get("DATABASE_URL", "sqlite:///dev.db")
 
 
 class TestingConfig(BaseConfig):
@@ -21,7 +24,6 @@ class TestingConfig(BaseConfig):
 
 class ProductionConfig(BaseConfig):
     DEBUG = False
-    SQLALCHEMY_DATABASE_URI = os.environ.get("DATABASE_URL")
 
 
 CONFIG_MAP = {

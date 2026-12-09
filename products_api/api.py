@@ -1,4 +1,9 @@
-from flask import Blueprint, jsonify, request
+from datetime import datetime, timedelta
+
+from functools import wraps
+
+from flask import Blueprint, current_app, g, jsonify, request
+import jwt
 from werkzeug.security import generate_password_hash
 
 from .extensions import db
@@ -80,3 +85,113 @@ def register():
             "created_at": created_at_iso,
         },
     }), 201
+
+
+@api_bp.post("/login")
+def login():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"error": "invalid credentials"}), 401
+
+    raw_email = payload.get("email")
+    raw_password = payload.get("password")
+
+    if not isinstance(raw_email, str) or not isinstance(raw_password, str):
+        return jsonify({"error": "invalid credentials"}), 401
+
+    email = raw_email.strip().lower()
+    if not email or not raw_password:
+        return jsonify({"error": "invalid credentials"}), 401
+
+    user = User.query.filter_by(email=email).first()
+    if user is None or not user.verify_password(raw_password):
+        return jsonify({"error": "invalid credentials"}), 401
+
+    secret = current_app.config["JWT_SECRET_KEY"]
+    expires_seconds = current_app.config["JWT_ACCESS_TOKEN_EXPIRES_SECONDS"]
+    expires_at = datetime.utcnow() + timedelta(seconds=expires_seconds)
+    claims = {
+        "sub": str(user.id),
+        "role": "user",
+        "exp": expires_at,
+    }
+    token = jwt.encode(claims, secret, algorithm="HS256")
+    if isinstance(token, bytes):
+        token = token.decode("utf-8")
+
+    return jsonify({"access_token": token}), 200
+
+
+def jwt_required(fn):
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        auth_header = request.headers.get("Authorization", "")
+        parts = auth_header.split()
+        if len(parts) != 2 or parts[0] != "Bearer" or not parts[1].strip():
+            return jsonify({"error": "unauthorized"}), 401
+
+        token = parts[1].strip()
+        try:
+            payload = jwt.decode(
+                token,
+                current_app.config["JWT_SECRET_KEY"],
+                algorithms=["HS256"],
+            )
+            user_id = int(payload["sub"])
+        except jwt.ExpiredSignatureError:
+            return jsonify({"error": "token_expired"}), 401
+        except (jwt.PyJWTError, KeyError, TypeError, ValueError):
+            return jsonify({"error": "invalid_token"}), 401
+
+        g.current_user_id = user_id
+        return fn(*args, **kwargs)
+
+    return wrapper
+
+
+@api_bp.get("/me")
+@jwt_required
+def me():
+    user = User.query.get(g.current_user_id)
+    if user is None:
+        return jsonify({"error": "unauthorized"}), 401
+    return jsonify({
+        "id": user.id,
+        "email": user.email,
+        "display_name": user.display_name,
+    }), 200
+
+
+@api_bp.patch("/me")
+@jwt_required
+def update_me():
+    user = User.query.get(g.current_user_id)
+    if user is None:
+        return jsonify({"error": "unauthorized"}), 401
+
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "invalid_json"}), 400
+
+    if "display_name" in data:
+        display_name = data["display_name"]
+        if display_name is not None and not isinstance(display_name, str):
+            return jsonify({"error": "invalid_display_name"}), 400
+        user.display_name = display_name.strip() if isinstance(display_name, str) else None
+        db.session.commit()
+
+    return jsonify({
+        "id": user.id,
+        "email": user.email,
+        "display_name": user.display_name,
+    }), 200
+
+@api_bp.get("/admin/ping")
+@jwt_required  # Token is verified here (returns 401 if missing, invalid, or expired)
+def admin_ping():
+    user = User.query.get(g.current_user_id)
+    if user is None:
+        return jsonify({"error": "unauthorized"}), 401
+    if user.role != "admin":  # Role is checked here (returns 403 if authenticated user is not an admin)
+        return jsonify({"error": "forbidden"}), 403
+    return jsonify({"ok": True, "role": user.role}), 200
