@@ -7,7 +7,7 @@ Uses an application factory (`create_app`) and blueprint routing under `products
 Copy `.env.example` to `.env` in the project root before running the app locally (`.env` is gitignored so local config and secrets stay out of version control):
 
 - `DATABASE_URL`: Database connection string used by `DevelopmentConfig` (defaulting to `sqlite:///dev.db` when unset) and `ProductionConfig`. Example: `sqlite:///dev.db`
-- `JWT_SECRET`: Secret signing key read by `BaseConfig` for token handling. Example: `change-me-to-a-long-random-secret`
+- `JWT_SECRET_KEY`: Secret signing key read by `BaseConfig` for token handling. Example: `change-me-to-a-long-random-secret`
 
 ## Setup
 
@@ -44,7 +44,7 @@ Copy `.env.example` to `.env` in the project root before running the app locally
 - Docker and Docker Compose (`docker compose`) installed.
 
 ### 1. Configure Environment Variables
-Copy `.env.example` to `.env` and fill in `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `DATABASE_URL`, and `JWT_SECRET`:
+Copy `.env.example` to `.env` and fill in `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `DATABASE_URL`, and `JWT_SECRET_KEY`:
 ```bash
 cp .env.example .env
 ```
