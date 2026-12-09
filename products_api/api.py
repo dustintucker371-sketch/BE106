@@ -321,3 +321,82 @@ def get_product(product_id: int):
         "user_id": product.user_id,
         "created_at": created_at_iso,
     }), 200
+
+
+@api_bp.patch("/products/<int:product_id>")
+@jwt_required
+def update_product(product_id: int):
+    product = db.session.get(Product, product_id)
+    if product is None:
+        return jsonify({"error": "not_found"}), 404
+
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not data:
+        return jsonify({"error": "validation_error", "message": "Request body must be a non-empty JSON object"}), 400
+
+    allowed_fields = {"name", "description", "price_cents", "sku", "status", "stock_quantity"}
+    unknown_fields = set(data.keys()) - allowed_fields
+    if unknown_fields:
+        return jsonify({"error": "validation_error", "message": f"Unknown fields: {sorted(unknown_fields)}"}), 400
+
+    if "name" in data:
+        if not isinstance(data["name"], str) or not data["name"].strip():
+            return jsonify({"error": "validation_error", "message": "name must be a non-empty string"}), 400
+        product.name = data["name"].strip()
+
+    if "description" in data:
+        if data["description"] is not None and not isinstance(data["description"], str):
+            return jsonify({"error": "validation_error", "message": "description must be a string or null"}), 400
+        product.description = data["description"]
+
+    if "price_cents" in data:
+        if isinstance(data["price_cents"], bool) or not isinstance(data["price_cents"], int) or data["price_cents"] < 0:
+            return jsonify({"error": "validation_error", "message": "price_cents must be a non-negative integer"}), 400
+        product.price_cents = data["price_cents"]
+
+    if "sku" in data:
+        if not isinstance(data["sku"], str) or not data["sku"].strip():
+            return jsonify({"error": "validation_error", "message": "sku must be a non-empty string"}), 400
+        product.sku = data["sku"].strip()
+
+    if "status" in data:
+        if not isinstance(data["status"], str) or not data["status"].strip():
+            return jsonify({"error": "validation_error", "message": "status must be a non-empty string"}), 400
+        product.status = data["status"].strip()
+
+    if "stock_quantity" in data:
+        if isinstance(data["stock_quantity"], bool) or not isinstance(data["stock_quantity"], int) or data["stock_quantity"] < 0:
+            return jsonify({"error": "validation_error", "message": "stock_quantity must be a non-negative integer"}), 400
+        product.stock_quantity = data["stock_quantity"]
+
+    db.session.commit()
+
+    created_at_iso = (
+        product.created_at.isoformat() + "Z"
+        if product.created_at is not None and product.created_at.tzinfo is None
+        else (product.created_at.isoformat() if product.created_at is not None else None)
+    )
+
+    return jsonify({
+        "id": product.id,
+        "name": product.name,
+        "description": product.description,
+        "price_cents": product.price_cents,
+        "sku": product.sku,
+        "status": product.status,
+        "stock_quantity": product.stock_quantity,
+        "user_id": product.user_id,
+        "created_at": created_at_iso,
+    }), 200
+
+
+@api_bp.delete("/products/<int:product_id>")
+@jwt_required
+def delete_product(product_id: int):
+    product = db.session.get(Product, product_id)
+    if product is None:
+        return jsonify({"error": "not_found"}), 404
+
+    db.session.delete(product)
+    db.session.commit()
+    return "", 204
