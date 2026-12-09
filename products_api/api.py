@@ -7,7 +7,7 @@ import jwt
 from werkzeug.security import generate_password_hash
 
 from .extensions import db
-from .models import User
+from .models import Product, User
 
 api_bp = Blueprint("api", __name__, url_prefix="/api")
 
@@ -195,3 +195,129 @@ def admin_ping():
     if user.role != "admin":  # Role is checked here (returns 403 if authenticated user is not an admin)
         return jsonify({"error": "forbidden"}), 403
     return jsonify({"ok": True, "role": user.role}), 200
+
+
+@api_bp.post("/products")
+@jwt_required
+def create_product():
+    user = User.query.get(g.current_user_id)
+    if user is None:
+        return jsonify({"error": "unauthorized"}), 401
+
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "invalid_json"}), 400
+
+    if "user_id" in data:
+        return jsonify({"error": "user_id_not_allowed"}), 400
+
+    raw_name = data.get("name")
+    if not isinstance(raw_name, str) or not raw_name.strip():
+        return jsonify({"error": "invalid_name"}), 400
+    name = raw_name.strip()
+
+    price_cents = data.get("price_cents")
+    if isinstance(price_cents, bool) or not isinstance(price_cents, int) or price_cents < 0:
+        return jsonify({"error": "invalid_price_cents"}), 400
+
+    raw_sku = data.get("sku")
+    if not isinstance(raw_sku, str) or not raw_sku.strip():
+        return jsonify({"error": "invalid_sku"}), 400
+    sku = raw_sku.strip()
+
+    if Product.query.filter_by(sku=sku).first() is not None:
+        return jsonify({"error": "sku_taken"}), 409
+
+    description = data.get("description")
+    if description is not None and not isinstance(description, str):
+        return jsonify({"error": "invalid_description"}), 400
+
+    status = data.get("status", "draft")
+    if not isinstance(status, str) or not status.strip():
+        return jsonify({"error": "invalid_status"}), 400
+    status = status.strip()
+
+    stock_quantity = data.get("stock_quantity", 0)
+    if isinstance(stock_quantity, bool) or not isinstance(stock_quantity, int) or stock_quantity < 0:
+        return jsonify({"error": "invalid_stock_quantity"}), 400
+
+    product = Product(
+        name=name,
+        description=description,
+        price_cents=price_cents,
+        sku=sku,
+        status=status,
+        stock_quantity=stock_quantity,
+        user_id=g.current_user_id,
+    )
+    db.session.add(product)
+    db.session.commit()
+
+    created_at_iso = (
+        product.created_at.isoformat() + "Z"
+        if product.created_at is not None and product.created_at.tzinfo is None
+        else (product.created_at.isoformat() if product.created_at is not None else None)
+    )
+
+    return jsonify({
+        "id": product.id,
+        "name": product.name,
+        "description": product.description,
+        "price_cents": product.price_cents,
+        "sku": product.sku,
+        "status": product.status,
+        "stock_quantity": product.stock_quantity,
+        "user_id": product.user_id,
+        "created_at": created_at_iso,
+    }), 201
+
+
+@api_bp.get("/products")
+@jwt_required
+def list_products():
+    products = Product.query.filter_by(user_id=g.current_user_id).all()
+    items = []
+    for product in products:
+        created_at_iso = (
+            product.created_at.isoformat() + "Z"
+            if product.created_at is not None and product.created_at.tzinfo is None
+            else (product.created_at.isoformat() if product.created_at is not None else None)
+        )
+        items.append({
+            "id": product.id,
+            "name": product.name,
+            "description": product.description,
+            "price_cents": product.price_cents,
+            "sku": product.sku,
+            "status": product.status,
+            "stock_quantity": product.stock_quantity,
+            "user_id": product.user_id,
+            "created_at": created_at_iso,
+        })
+    return jsonify(items), 200
+
+
+@api_bp.get("/products/<int:product_id>")
+@jwt_required
+def get_product(product_id: int):
+    product = db.session.get(Product, product_id)
+    if product is None:
+        return jsonify({"error": "not_found"}), 404
+
+    created_at_iso = (
+        product.created_at.isoformat() + "Z"
+        if product.created_at is not None and product.created_at.tzinfo is None
+        else (product.created_at.isoformat() if product.created_at is not None else None)
+    )
+
+    return jsonify({
+        "id": product.id,
+        "name": product.name,
+        "description": product.description,
+        "price_cents": product.price_cents,
+        "sku": product.sku,
+        "status": product.status,
+        "stock_quantity": product.stock_quantity,
+        "user_id": product.user_id,
+        "created_at": created_at_iso,
+    }), 200
