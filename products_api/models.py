@@ -12,6 +12,7 @@ class User(db.Model):
     display_name = db.Column(db.String(120), nullable=True)
     role = db.Column(db.String(20), nullable=False, default="user", server_default="user")
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    products = db.relationship("Product", back_populates="user", lazy=True)
 
     def verify_password(self, password: str) -> bool:
         if not isinstance(password, str) or not self.password_hash:
@@ -39,3 +40,5 @@ class Product(db.Model):
         db.ForeignKey("users.id"),
         nullable=False,
     )
+
+    user = db.relationship("User", back_populates="products")

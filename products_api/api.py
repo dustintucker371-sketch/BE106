@@ -1,12 +1,12 @@
 from datetime import datetime, timedelta
 
-from functools import wraps
 
 from flask import Blueprint, current_app, g, jsonify, request
 import jwt
 from werkzeug.security import generate_password_hash
 
 from .extensions import db
+from .auth import jwt_required
 from .models import Product, User
 
 api_bp = Blueprint("api", __name__, url_prefix="/api")
@@ -120,33 +120,6 @@ def login():
         token = token.decode("utf-8")
 
     return jsonify({"access_token": token}), 200
-
-
-def jwt_required(fn):
-    @wraps(fn)
-    def wrapper(*args, **kwargs):
-        auth_header = request.headers.get("Authorization", "")
-        parts = auth_header.split()
-        if len(parts) != 2 or parts[0] != "Bearer" or not parts[1].strip():
-            return jsonify({"error": "unauthorized"}), 401
-
-        token = parts[1].strip()
-        try:
-            payload = jwt.decode(
-                token,
-                current_app.config["JWT_SECRET_KEY"],
-                algorithms=["HS256"],
-            )
-            user_id = int(payload["sub"])
-        except jwt.ExpiredSignatureError:
-            return jsonify({"error": "token_expired"}), 401
-        except (jwt.PyJWTError, KeyError, TypeError, ValueError):
-            return jsonify({"error": "invalid_token"}), 401
-
-        g.current_user_id = user_id
-        return fn(*args, **kwargs)
-
-    return wrapper
 
 
 @api_bp.get("/me")
@@ -275,34 +248,85 @@ def create_product():
 @api_bp.get("/products")
 @jwt_required
 def list_products():
-    products = Product.query.filter_by(user_id=g.current_user_id).all()
-    items = []
-    for product in products:
-        created_at_iso = (
-            product.created_at.isoformat() + "Z"
-            if product.created_at is not None and product.created_at.tzinfo is None
-            else (product.created_at.isoformat() if product.created_at is not None else None)
-        )
-        items.append({
-            "id": product.id,
-            "name": product.name,
-            "description": product.description,
-            "price_cents": product.price_cents,
-            "sku": product.sku,
-            "status": product.status,
-            "stock_quantity": product.stock_quantity,
-            "user_id": product.user_id,
-            "created_at": created_at_iso,
-        })
-    return jsonify(items), 200
+    raw_page = request.args.get("page")
+    raw_per_page = request.args.get("per_page")
+
+    errors = {}
+    page = 1
+    per_page = 20
+
+    if raw_page is not None:
+        raw_page_str = raw_page.strip()
+        if not raw_page_str or not raw_page_str.isdigit() or int(raw_page_str) < 1:
+            errors["page"] = "Must be a positive integer."
+        else:
+            page = int(raw_page_str)
+
+    if raw_per_page is not None:
+        raw_per_page_str = raw_per_page.strip()
+        if not raw_per_page_str or not raw_per_page_str.isdigit() or not (1 <= int(raw_per_page_str) <= 100):
+            errors["per_page"] = "Must be between 1 and 100."
+        else:
+            per_page = int(raw_per_page_str)
+
+    if errors:
+        return jsonify({
+            "code": "BAD_REQUEST",
+            "message": "Invalid pagination parameters.",
+            "fields": errors,
+        }), 400
+
+    base_query = Product.query.filter_by(user_id=g.current_user_id)
+    total = base_query.count()
+    offset = (page - 1) * per_page
+    pages = (total + per_page - 1) // per_page
+
+    products = (
+        base_query
+        .order_by(Product.id.asc())
+        .offset(offset)
+        .limit(per_page)
+        .all()
+    )
+
+    items = [
+        {
+            "id": p.id,
+            "name": p.name,
+            "description": p.description,
+            "price_cents": p.price_cents,
+            "sku": p.sku,
+            "status": p.status,
+            "stock_quantity": p.stock_quantity,
+            "user_id": p.user_id,
+            "created_at": (
+                p.created_at.isoformat() + "Z"
+                if p.created_at is not None and p.created_at.tzinfo is None
+                else (p.created_at.isoformat() if p.created_at is not None else None)
+            ),
+        }
+        for p in products
+    ]
+
+    return jsonify({
+        "items": items,
+        "page": page,
+        "per_page": per_page,
+        "total": total,
+        "pages": pages,
+    }), 200
+def get_product_by_id(product_id: int) -> Product | None:
+    return Product.query.filter_by(id=product_id).first()
 
 
 @api_bp.get("/products/<int:product_id>")
 @jwt_required
 def get_product(product_id: int):
-    product = db.session.get(Product, product_id)
+    product = get_product_by_id(product_id)
     if product is None:
-        return jsonify({"error": "not_found"}), 404
+        return jsonify({"code": "NOT_FOUND", "message": "Product not found."}), 404
+    if product.user_id != g.current_user_id:
+        return jsonify({"code": "FORBIDDEN", "message": "You do not have access to this product."}), 403
 
     created_at_iso = (
         product.created_at.isoformat() + "Z"
@@ -326,48 +350,72 @@ def get_product(product_id: int):
 @api_bp.patch("/products/<int:product_id>")
 @jwt_required
 def update_product(product_id: int):
-    product = db.session.get(Product, product_id)
+    product = get_product_by_id(product_id)
     if product is None:
-        return jsonify({"error": "not_found"}), 404
+        return jsonify({"code": "NOT_FOUND", "message": "Product not found."}), 404
+    if product.user_id != g.current_user_id:
+        return jsonify({"code": "FORBIDDEN", "message": "You do not have access to this product."}), 403
 
     data = request.get_json(silent=True)
     if not isinstance(data, dict) or not data:
-        return jsonify({"error": "validation_error", "message": "Request body must be a non-empty JSON object"}), 400
+        return jsonify({
+            "code": "VALIDATION_ERROR",
+            "message": "Request validation failed.",
+            "fields": {"body": "Request body must be a non-empty JSON object"},
+        }), 400
 
     allowed_fields = {"name", "description", "price_cents", "sku", "status", "stock_quantity"}
-    unknown_fields = set(data.keys()) - allowed_fields
-    if unknown_fields:
-        return jsonify({"error": "validation_error", "message": f"Unknown fields: {sorted(unknown_fields)}"}), 400
+    errors = {}
+    updates = {}
+
+    for key in sorted(set(data.keys()) - allowed_fields):
+        errors[key] = "Unknown field"
 
     if "name" in data:
         if not isinstance(data["name"], str) or not data["name"].strip():
-            return jsonify({"error": "validation_error", "message": "name must be a non-empty string"}), 400
-        product.name = data["name"].strip()
+            errors["name"] = "name must be a non-empty string"
+        else:
+            updates["name"] = data["name"].strip()
 
     if "description" in data:
         if data["description"] is not None and not isinstance(data["description"], str):
-            return jsonify({"error": "validation_error", "message": "description must be a string or null"}), 400
-        product.description = data["description"]
+            errors["description"] = "description must be a string or null"
+        else:
+            updates["description"] = data["description"]
 
     if "price_cents" in data:
         if isinstance(data["price_cents"], bool) or not isinstance(data["price_cents"], int) or data["price_cents"] < 0:
-            return jsonify({"error": "validation_error", "message": "price_cents must be a non-negative integer"}), 400
-        product.price_cents = data["price_cents"]
+            errors["price_cents"] = "price_cents must be a non-negative integer"
+        else:
+            updates["price_cents"] = data["price_cents"]
 
     if "sku" in data:
         if not isinstance(data["sku"], str) or not data["sku"].strip():
-            return jsonify({"error": "validation_error", "message": "sku must be a non-empty string"}), 400
-        product.sku = data["sku"].strip()
+            errors["sku"] = "sku must be a non-empty string"
+        else:
+            updates["sku"] = data["sku"].strip()
 
     if "status" in data:
         if not isinstance(data["status"], str) or not data["status"].strip():
-            return jsonify({"error": "validation_error", "message": "status must be a non-empty string"}), 400
-        product.status = data["status"].strip()
+            errors["status"] = "status must be a non-empty string"
+        else:
+            updates["status"] = data["status"].strip()
 
     if "stock_quantity" in data:
         if isinstance(data["stock_quantity"], bool) or not isinstance(data["stock_quantity"], int) or data["stock_quantity"] < 0:
-            return jsonify({"error": "validation_error", "message": "stock_quantity must be a non-negative integer"}), 400
-        product.stock_quantity = data["stock_quantity"]
+            errors["stock_quantity"] = "stock_quantity must be a non-negative integer"
+        else:
+            updates["stock_quantity"] = data["stock_quantity"]
+
+    if errors:
+        return jsonify({
+            "code": "VALIDATION_ERROR",
+            "message": "Request validation failed.",
+            "fields": errors,
+        }), 400
+
+    for field, value in updates.items():
+        setattr(product, field, value)
 
     db.session.commit()
 
@@ -393,9 +441,11 @@ def update_product(product_id: int):
 @api_bp.delete("/products/<int:product_id>")
 @jwt_required
 def delete_product(product_id: int):
-    product = db.session.get(Product, product_id)
+    product = get_product_by_id(product_id)
     if product is None:
-        return jsonify({"error": "not_found"}), 404
+        return jsonify({"code": "NOT_FOUND", "message": "Product not found."}), 404
+    if product.user_id != g.current_user_id:
+        return jsonify({"code": "FORBIDDEN", "message": "You do not have access to this product."}), 403
 
     db.session.delete(product)
     db.session.commit()
