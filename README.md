@@ -37,3 +37,39 @@ Copy `.env.example` to `.env` in the project root before running the app locally
    ```bash
    flask --app products_api:create_app run
    ```
+
+## Running with Docker Compose
+
+### Prerequisites
+- Docker and Docker Compose (`docker compose`) installed.
+
+### 1. Configure Environment Variables
+Copy `.env.example` to `.env` and fill in `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `DATABASE_URL`, and `JWT_SECRET`:
+```bash
+cp .env.example .env
+```
+
+### 2. Build and Start the Stack
+```bash
+docker compose build
+docker compose up -d
+```
+
+### 3. Run Database Migrations
+Find the running web container (`docker ps`, typically `be106-web-1`) and run migrations:
+```bash
+docker exec -it be106-web-1 flask --app products_api:create_app db upgrade
+```
+
+### 4. Verify the API (`http://localhost:8000`)
+- **Register:** `POST /api/register` with `{"email":"user@example.com","password":"Password123!","display_name":"Test User"}`
+- **Login:** `POST /api/login` with `{"email":"user@example.com","password":"Password123!"}`
+- **Create Product:** `POST /api/products` (`Authorization: Bearer <TOKEN>`) with `{"name":"Sample Product","description":"Stored in Postgres","price_cents":1999,"sku":"SKU-001","status":"active","stock_quantity":10}`
+- **List Products:** `GET /api/products` (`Authorization: Bearer <TOKEN>`)
+
+### 5. Stop and Restart (Data Persistence)
+```bash
+docker compose down
+docker compose up -d
+```
+All created users and products persist across container restarts because PostgreSQL data is stored in the named `postgres_data` Docker volume.
