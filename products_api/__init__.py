@@ -17,6 +17,10 @@ def create_app(config_name="development"):
     from .api import api_bp
     app.register_blueprint(api_bp)
 
+    @app.get("/health")
+    def health_check():
+        return jsonify({"status": "ok"}), 200
+
     def error_response(code: str, message: str, status: int):
         return jsonify({"code": code, "message": message}), status
 
